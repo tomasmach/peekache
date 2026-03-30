@@ -2,7 +2,7 @@
 name = "peekache"
 version = "0.1.0"
 description = "Browse and manage cached media from apps like Discord"
-authors = ["you"]
+authors = ["Tomas Mach"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
