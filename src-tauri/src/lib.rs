@@ -1,6 +1,6 @@
 //! Peekache — browse and manage cached media from apps like Discord.
 
-mod db;
+pub(crate) mod db;
 mod error;
 pub mod providers;
 

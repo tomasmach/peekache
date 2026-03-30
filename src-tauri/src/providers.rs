@@ -42,7 +42,7 @@ pub struct EntryMetadata {
     #[serde(default)]
     pub author: Option<String>,
     #[serde(default)]
-    pub original_date: Option<String>,
+    pub original_date: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub source_url: Option<String>,
 }

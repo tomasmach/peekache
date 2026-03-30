@@ -4,6 +4,7 @@ use crate::error::DatabaseError;
 use crate::providers::{EntryMetadata, MediaEntry, MediaType};
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row as _;
 
@@ -12,22 +13,24 @@ use std::sync::Arc;
 
 /// Raw database row shape matching the media_entries table.
 #[derive(Debug, sqlx::FromRow)]
-pub struct MediaEntryRow {
-    pub id: String,
-    pub source: String,
-    pub original_path: String,
-    pub media_type: String,
-    pub size: i64,
-    pub discovered_at: String,
-    pub caption: Option<String>,
-    pub author: Option<String>,
-    pub original_date: Option<String>,
-    pub source_url: Option<String>,
+struct MediaEntryRow {
+    id: String,
+    source: String,
+    original_path: String,
+    media_type: String,
+    size: i64,
+    discovered_at: String,
+    caption: Option<String>,
+    author: Option<String>,
+    original_date: Option<String>,
+    source_url: Option<String>,
 }
 
 /// Controls sort order when listing entries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum SortOrder {
+    #[default]
     NewestFirst,
     OldestFirst,
     LargestFirst,
@@ -35,7 +38,7 @@ pub enum SortOrder {
 }
 
 /// Narrows the result set when querying entries.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EntryFilter {
     pub source: Option<String>,
     pub media_type: Option<MediaType>,
@@ -95,7 +98,7 @@ pub async fn save_entries(pool: &SqlitePool, entries: &[MediaEntry]) -> Result<(
         .bind(entry.discovered_at.to_rfc3339())
         .bind(&entry.metadata.caption)
         .bind(&entry.metadata.author)
-        .bind(&entry.metadata.original_date)
+        .bind(entry.metadata.original_date.map(|d| d.to_rfc3339()))
         .bind(&entry.metadata.source_url)
         .execute(pool)
         .await
@@ -226,7 +229,7 @@ pub async fn entry_count_by_source(pool: &SqlitePool) -> Result<Vec<(String, i64
 }
 
 /// Convert a raw database row into a domain MediaEntry.
-pub fn row_to_entry(row: MediaEntryRow) -> Result<MediaEntry, DatabaseError> {
+fn row_to_entry(row: MediaEntryRow) -> Result<MediaEntry, DatabaseError> {
     let media_type = MediaType::from_str(&row.media_type).ok_or_else(|| {
         DatabaseError::Sqlx(sqlx::Error::Decode(
             format!("unknown media_type: {}", row.media_type).into(),
@@ -251,7 +254,9 @@ pub fn row_to_entry(row: MediaEntryRow) -> Result<MediaEntry, DatabaseError> {
         metadata: EntryMetadata {
             caption: row.caption,
             author: row.author,
-            original_date: row.original_date,
+            original_date: row.original_date.and_then(|d| {
+                DateTime::parse_from_rfc3339(&d).ok().map(|dt| dt.with_timezone(&Utc))
+            }),
             source_url: row.source_url,
         },
     })
