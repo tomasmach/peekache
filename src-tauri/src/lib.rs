@@ -25,12 +25,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
 
             let db_path = app_data.join("fossick.db");
             let thumbnail_dir = app_data.join("thumbnails");
+            let content_dir = app_data.join("content");
             let settings_path = app_data.join("settings.json");
 
             let rt = tauri::async_runtime::handle();
@@ -47,7 +49,7 @@ pub fn run() {
                     .map_err(|error| anyhow::anyhow!("failed to save default settings: {error}"))?;
             }
 
-            let engine = cache::CacheEngine::new(pool, thumbnail_dir)
+            let engine = cache::CacheEngine::new(pool, thumbnail_dir, content_dir)
                 .map_err(|error| anyhow::anyhow!("failed to create cache engine: {error}"))?;
 
             app.manage(engine);

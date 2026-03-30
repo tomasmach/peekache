@@ -26,13 +26,15 @@ pub struct CacheEngine {
     registry: ProviderRegistry,
     pool: SqlitePool,
     thumbnail_dir: PathBuf,
+    content_dir: PathBuf,
 }
 
 impl CacheEngine {
     /// Creates a new engine, registers Discord and Custom providers, and ensures
-    /// the thumbnail directory exists.
-    pub fn new(pool: SqlitePool, thumbnail_dir: PathBuf) -> Result<Self> {
+    /// the thumbnail and content directories exist.
+    pub fn new(pool: SqlitePool, thumbnail_dir: PathBuf, content_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&thumbnail_dir)?;
+        std::fs::create_dir_all(&content_dir)?;
 
         let mut registry = ProviderRegistry::new();
         registry.register(DiscordProvider::new());
@@ -43,6 +45,7 @@ impl CacheEngine {
             registry,
             pool,
             thumbnail_dir,
+            content_dir,
         })
     }
 
@@ -58,8 +61,12 @@ impl CacheEngine {
     pub async fn scan(&self, sources: &[SourceConfig]) -> Result<ScanSummary> {
         let mut summary = ScanSummary::default();
 
+        let enabled_count = sources.iter().filter(|s| s.enabled).count();
+        tracing::info!(total = sources.len(), enabled = enabled_count, "starting scan");
+
         for source in sources {
             if !source.enabled {
+                tracing::debug!(source = %source.source_type, "source disabled — skipping");
                 continue;
             }
 
@@ -76,9 +83,12 @@ impl CacheEngine {
                 }
             };
 
+            tracing::info!(source = %source.source_type, path = %source.path.display(), "scanning source");
+
             match provider.scan_boxed(&source.path).await {
                 Ok(entries) => {
                     let count = entries.len();
+                    tracing::info!(source = %source.source_type, count, "scan found media files");
                     if let Err(error) = db::save_entries(&self.pool, &entries).await {
                         tracing::warn!(%error, source = %source.source_type, "failed to save entries to database");
                     } else {
@@ -92,12 +102,40 @@ impl CacheEngine {
             }
         }
 
+        tracing::info!(total = summary.total, sources = summary.by_source.len(), "scan complete");
         Ok(summary)
     }
 
     /// Returns the expected thumbnail path for an entry.
     pub fn thumbnail_path(&self, entry: &MediaEntry) -> PathBuf {
         self.thumbnail_dir.join(format!("{}.webp", entry.id))
+    }
+
+    /// Returns a path to the raw media content for an entry.
+    ///
+    /// For Chromium cache files the content is extracted to `content_dir` on
+    /// first access. Regular files are returned as-is.
+    pub fn content_path(&self, entry: &MediaEntry) -> Result<PathBuf> {
+        let extracted = self.content_dir.join(format!(
+            "{}.{}",
+            entry.id,
+            entry.media_type.extension()
+        ));
+
+        if extracted.exists() {
+            return Ok(extracted);
+        }
+
+        // Regular files don't need extraction.
+        if crate::providers::chromium_content_offset(&entry.original_path).is_none() {
+            return Ok(entry.original_path.clone());
+        }
+
+        let bytes = crate::providers::read_content_bytes(&entry.original_path)
+            .map_err(|error| anyhow::anyhow!("failed to extract content from {}: {error}", entry.original_path.display()))?;
+        std::fs::write(&extracted, &bytes)?;
+        tracing::debug!(entry_id = %entry.id, path = %extracted.display(), "extracted content from cache entry");
+        Ok(extracted)
     }
 
     /// Returns the cached thumbnail if it exists, otherwise generates and saves it.
@@ -108,15 +146,17 @@ impl CacheEngine {
             return Ok(destination);
         }
 
+        let source_path = self.content_path(entry)?;
+
         match entry.media_type {
             MediaType::Png
             | MediaType::Jpeg
             | MediaType::Gif
             | MediaType::Webp => {
-                self.generate_image_thumbnail(&entry.original_path, &destination).await?;
+                self.generate_image_thumbnail(&source_path, &destination).await?;
             }
             MediaType::Mp4 | MediaType::Webm => {
-                self.generate_video_thumbnail(&entry.original_path, &destination).await?;
+                self.generate_video_thumbnail(&source_path, &destination).await?;
             }
         }
 
@@ -190,23 +230,37 @@ impl CacheEngine {
     pub async fn save_file(&self, entry: &MediaEntry, save_dir: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(save_dir)?;
 
+        let source_path = self.content_path(entry)?;
+
         let extension = entry.media_type.extension();
         let date = entry.discovered_at.format("%Y-%m-%d");
         let short_id = &entry.id[..8.min(entry.id.len())];
         let filename = format!("{}_{}_{}.{}", entry.source, date, short_id, extension);
         let destination = save_dir.join(&filename);
 
-        std::fs::copy(&entry.original_path, &destination)?;
+        std::fs::copy(&source_path, &destination)?;
 
         Ok(destination)
     }
 
-    /// Removes the original file, thumbnail, and database entry for the given media entry.
+    /// Removes the original file, extracted content, thumbnail, and database entry.
     pub async fn delete_entry(&self, entry: &MediaEntry) -> Result<()> {
         // Remove original file; ignore errors if the file is already gone.
         if entry.original_path.exists() {
             if let Err(error) = std::fs::remove_file(&entry.original_path) {
                 tracing::warn!(%error, path = %entry.original_path.display(), "failed to remove original file");
+            }
+        }
+
+        // Remove extracted content if it exists.
+        let content = self.content_dir.join(format!(
+            "{}.{}",
+            entry.id,
+            entry.media_type.extension()
+        ));
+        if content.exists() {
+            if let Err(error) = std::fs::remove_file(&content) {
+                tracing::warn!(%error, path = %content.display(), "failed to remove extracted content");
             }
         }
 
@@ -333,7 +387,8 @@ mod tests {
     }
 
     async fn make_engine(pool: SqlitePool, thumbnail_dir: &Path) -> CacheEngine {
-        CacheEngine::new(pool, thumbnail_dir.to_owned()).unwrap()
+        let content_dir = thumbnail_dir.parent().unwrap().join("content");
+        CacheEngine::new(pool, thumbnail_dir.to_owned(), content_dir).unwrap()
     }
 
     #[tokio::test]

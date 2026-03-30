@@ -224,13 +224,17 @@ pub async fn scan_directory_for_media(
     path: &Path,
 ) -> Result<Vec<MediaEntry>, ProviderError> {
     if !path.exists() {
+        tracing::warn!(source = source_id, path = %path.display(), "cache directory does not exist");
         return Err(ProviderError::CacheNotFound {
             path: path.to_owned(),
         });
     }
 
+    tracing::debug!(source = source_id, path = %path.display(), "walking directory tree");
     let mut entries = Vec::new();
-    collect_media_entries(source_id, path, &mut entries)?;
+    let mut skipped: usize = 0;
+    collect_media_entries(source_id, path, &mut entries, &mut skipped)?;
+    tracing::debug!(source = source_id, found = entries.len(), skipped, "directory walk complete");
     Ok(entries)
 }
 
@@ -238,6 +242,7 @@ fn collect_media_entries(
     source_id: &str,
     dir: &Path,
     entries: &mut Vec<MediaEntry>,
+    skipped: &mut usize,
 ) -> Result<(), ProviderError> {
     let read_dir = std::fs::read_dir(dir).map_err(|source| ProviderError::ReadFailed {
         path: dir.to_owned(),
@@ -252,11 +257,13 @@ fn collect_media_entries(
         let file_path = dir_entry.path();
 
         if file_path.is_dir() {
-            collect_media_entries(source_id, &file_path, entries)?;
+            collect_media_entries(source_id, &file_path, entries, skipped)?;
             continue;
         }
 
         let Some(media_type) = detect_media_type(&file_path) else {
+            *skipped += 1;
+            tracing::trace!(path = %file_path.display(), "file skipped — unrecognized type");
             continue;
         };
 
@@ -282,8 +289,97 @@ fn collect_media_entries(
 }
 
 fn detect_media_type(path: &Path) -> Option<MediaType> {
-    let kind = infer::get_from_path(path).ok()??;
+    // Try raw magic bytes first (works for regular media files).
+    match infer::get_from_path(path) {
+        Ok(Some(kind)) => {
+            let mime = kind.mime_type();
+            if let Some(media_type) = MediaType::from_mime(mime) {
+                return Some(media_type);
+            }
+            tracing::trace!(path = %path.display(), mime, "known mime but unsupported media type");
+            return None;
+        }
+        Ok(None) => {
+            // No type from raw bytes — fall through to Chromium cache check.
+        }
+        Err(error) => {
+            tracing::trace!(path = %path.display(), %error, "failed to read file for type detection");
+            return None;
+        }
+    }
+
+    // Fallback: try parsing as a Chromium Simple Cache entry.
+    if let Some(media_type) = detect_media_type_chromium_cache(path) {
+        return Some(media_type);
+    }
+
+    tracing::trace!(path = %path.display(), "no media type detected");
+    None
+}
+
+/// Chromium Simple Cache header magic (`0xfcfb6d1ba7725c30`, little-endian).
+const CHROMIUM_CACHE_MAGIC: u64 = 0xfcfb6d1ba7725c30;
+
+/// Header size: magic(8) + version(4) + key_length(4) + key_hash(4) + padding(4).
+/// The struct is padded to 24 bytes for uint64_t alignment.
+const CHROMIUM_CACHE_HEADER_LEN: usize = 24;
+
+/// Returns the byte offset where media content begins inside a Chromium Simple
+/// Cache entry, or `None` if the file is not a cache entry.
+pub(crate) fn chromium_content_offset(path: &Path) -> Option<u64> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; CHROMIUM_CACHE_HEADER_LEN];
+    file.read_exact(&mut header).ok()?;
+
+    let magic = u64::from_le_bytes(header[0..8].try_into().ok()?);
+    if magic != CHROMIUM_CACHE_MAGIC {
+        return None;
+    }
+
+    let key_length = u32::from_le_bytes(header[12..16].try_into().ok()?) as u64;
+    if key_length > 10_000 {
+        return None;
+    }
+
+    Some(CHROMIUM_CACHE_HEADER_LEN as u64 + key_length)
+}
+
+/// Attempt to detect media type inside a Chromium Simple Cache entry.
+fn detect_media_type_chromium_cache(path: &Path) -> Option<MediaType> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let offset = chromium_content_offset(path)?;
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(offset)).ok()?;
+
+    let mut buf = [0u8; 8192];
+    let n = file.read(&mut buf).ok()?;
+    if n == 0 {
+        return None;
+    }
+
+    let kind = infer::get(&buf[..n])?;
     MediaType::from_mime(kind.mime_type())
+}
+
+/// Read the raw media content bytes from a file.
+///
+/// If the file is a Chromium Simple Cache entry, the cache header and key are
+/// stripped and only the response body is returned. Regular files are read as-is.
+pub fn read_content_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if let Some(offset) = chromium_content_offset(path) {
+        let mut file = std::fs::File::open(path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        Ok(buf)
+    } else {
+        std::fs::read(path)
+    }
 }
 
 #[cfg(test)]

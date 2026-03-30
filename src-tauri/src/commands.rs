@@ -88,14 +88,15 @@ pub async fn get_thumbnail_path(
     Ok(thumbnail_path.to_string_lossy().into_owned())
 }
 
-/// Return the original file path for an entry (used for in-place preview).
+/// Return a path to the raw media content for an entry (used for in-place preview).
 #[tauri::command]
 pub async fn get_preview_path(
     engine: State<'_, CacheEngine>,
     entry_id: String,
 ) -> Result<String> {
     let entry = crate::db::get_entry(engine.pool(), &entry_id).await?;
-    Ok(entry.original_path.to_string_lossy().into_owned())
+    let path = engine.content_path(&entry)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Copy the original file to the configured default save directory.
@@ -152,7 +153,7 @@ pub async fn copy_to_clipboard(
 
     match entry.media_type {
         MediaType::Png | MediaType::Jpeg | MediaType::Gif | MediaType::Webp => {
-            let path = entry.original_path.clone();
+            let path = engine.content_path(&entry)?;
             let (raw_pixels, width, height) =
                 tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, u32, u32)> {
                     let img = image::open(&path)
