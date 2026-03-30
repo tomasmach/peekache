@@ -3,6 +3,12 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, AppSettings, SourceConfig } from "../lib/tauri";
 import { getProvider } from "../providers";
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 interface SettingsProps {
   onClose: () => void;
   theme: "light" | "dark" | "system";
@@ -12,9 +18,12 @@ interface SettingsProps {
 export function Settings({ onClose, theme, onThemeChange }: SettingsProps) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
+  const [thumbnailBytes, setThumbnailBytes] = useState<number | null>(null);
+  const [clearingThumbs, setClearingThumbs] = useState(false);
 
   useEffect(() => {
     api.getSettings().then(setSettings).catch(() => {});
+    api.getThumbnailStats().then(setThumbnailBytes).catch(() => {});
   }, []);
 
   async function save(updated: AppSettings) {
@@ -74,6 +83,18 @@ export function Settings({ onClose, theme, onThemeChange }: SettingsProps) {
       await save({ ...settings, default_save_dir: dir as string });
     } catch {
       // cancelled
+    }
+  }
+
+  async function handleClearThumbnails() {
+    setClearingThumbs(true);
+    try {
+      const freed = await api.clearThumbnails();
+      setThumbnailBytes(freed);
+    } catch {
+      // silently fail
+    } finally {
+      setClearingThumbs(false);
     }
   }
 
@@ -197,6 +218,53 @@ export function Settings({ onClose, theme, onThemeChange }: SettingsProps) {
                       {t}
                     </button>
                   ))}
+                </div>
+              </section>
+
+              {/* Thumbnail cache */}
+              <section className="flex flex-col gap-3">
+                <h3 className="text-sm font-semibold text-[var(--color-text)]">
+                  Thumbnail Cache
+                </h3>
+                <div className="flex items-center gap-3 rounded border border-[var(--color-border)] px-3 py-2">
+                  <p className="flex-1 text-sm text-[var(--color-text)]">
+                    {thumbnailBytes === null
+                      ? "Calculating..."
+                      : formatBytes(thumbnailBytes)}
+                  </p>
+                  <button
+                    onClick={handleClearThumbnails}
+                    disabled={clearingThumbs}
+                    className="text-sm text-[var(--color-danger)] hover:opacity-70 flex-shrink-0 disabled:opacity-40"
+                  >
+                    {clearingThumbs ? "Clearing..." : "Clear"}
+                  </button>
+                </div>
+              </section>
+
+              {/* About */}
+              <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-semibold text-[var(--color-text)]">
+                  About
+                </h3>
+                <div className="rounded border border-[var(--color-border)] px-3 py-3 flex flex-col gap-1">
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    Peekache{" "}
+                    <span className="text-xs font-normal text-[var(--color-text-secondary)]">
+                      v0.1.0
+                    </span>
+                  </p>
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    Browse and manage cached media from apps like Discord
+                  </p>
+                  <a
+                    href="https://github.com/tomasmach/peekache"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs text-[var(--color-accent)] hover:opacity-70 mt-1"
+                  >
+                    github.com/tomasmach/peekache
+                  </a>
                 </div>
               </section>
             </>

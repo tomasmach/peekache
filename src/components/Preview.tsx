@@ -108,6 +108,15 @@ export function Preview({ entry, entries, onClose, onNavigate }: PreviewProps) {
     }
   }
 
+  async function handleShowInFolder() {
+    try {
+      const parentDir = entry.original_path.replace(/[/\\][^/\\]*$/, "");
+      await openPath(parentDir);
+    } catch {
+      showToast("Could not open folder");
+    }
+  }
+
   async function handleDelete() {
     if (!window.confirm("Delete this file from the cache?")) return;
     try {
@@ -195,6 +204,7 @@ export function Preview({ entry, entries, onClose, onNavigate }: PreviewProps) {
           <ActionButton onClick={handleExport} label="Export..." />
           <ActionButton onClick={handleCopy} label="Copy to Clipboard" />
           <ActionButton onClick={handleOpenSystem} label="Open in System Viewer" />
+          <ActionButton onClick={handleShowInFolder} label="Show Original Location" />
           <ActionButton
             onClick={handleDelete}
             label="Delete"

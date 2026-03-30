@@ -1,9 +1,10 @@
-import { EntryFilter, SortOrder } from "../lib/tauri";
+import { EntryFilter, SortOrder, SourceInfo } from "../lib/tauri";
 
 interface FilterBarProps {
   filter: EntryFilter;
   sort: SortOrder;
   totalCount: number;
+  sources: SourceInfo[];
   onFilterChange: (filter: EntryFilter) => void;
   onSortChange: (sort: SortOrder) => void;
 }
@@ -29,6 +30,7 @@ export function FilterBar({
   filter,
   sort,
   totalCount,
+  sources,
   onFilterChange,
   onSortChange,
 }: FilterBarProps) {
@@ -52,6 +54,26 @@ export function FilterBar({
           );
         })}
       </div>
+
+      {sources.length > 0 && (
+        <select
+          value={filter.source ?? ""}
+          onChange={(e) =>
+            onFilterChange({
+              ...filter,
+              source: e.target.value === "" ? undefined : e.target.value,
+            })
+          }
+          className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] text-sm px-2 py-1 text-[var(--color-text)]"
+        >
+          <option value="">All Sources</option>
+          {sources.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      )}
 
       <div className="ml-auto flex items-center gap-3">
         <span className="text-xs text-[var(--color-text-secondary)]">

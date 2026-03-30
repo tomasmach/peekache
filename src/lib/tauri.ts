@@ -76,4 +76,6 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   updateSettings: (newSettings: AppSettings) =>
     invoke<void>("update_settings", { newSettings }),
+  getThumbnailStats: () => invoke<number>("get_thumbnail_stats"),
+  clearThumbnails: () => invoke<number>("clear_thumbnails"),
 };

@@ -25,19 +25,12 @@ export function useCache() {
   sortRef.current = sort;
   entriesRef.current = entries;
 
-  const loadEntries = useCallback(async (reset = false) => {
-    setLoading((prev) => {
-      if (prev) return prev;
-      return true;
-    });
+  const loadingRef = useRef(false);
 
-    // Use a local flag to avoid stale closure issues with setLoading guard
-    let didSetLoading = false;
-    setLoading((prev) => {
-      if (prev && !didSetLoading) return prev; // already loading, abort
-      didSetLoading = true;
-      return true;
-    });
+  const loadEntries = useCallback(async (reset = false) => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
 
     const offset = reset ? 0 : entriesRef.current.length;
 
@@ -54,6 +47,7 @@ export function useCache() {
     } catch {
       // silently fail — caller can retry
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
   }, []);
