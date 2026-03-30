@@ -1,4 +1,4 @@
-# Peekache
+# Fossick
 
 Tauri v2 desktop app for browsing, previewing, and managing cached media from Discord and other data sources.
 

@@ -249,7 +249,7 @@ export function Settings({ onClose, theme, onThemeChange }: SettingsProps) {
                 </h3>
                 <div className="rounded border border-[var(--color-border)] px-3 py-3 flex flex-col gap-1">
                   <p className="text-sm font-medium text-[var(--color-text)]">
-                    Peekache{" "}
+                    Fossick{" "}
                     <span className="text-xs font-normal text-[var(--color-text-secondary)]">
                       v0.1.0
                     </span>
@@ -258,12 +258,12 @@ export function Settings({ onClose, theme, onThemeChange }: SettingsProps) {
                     Browse and manage cached media from apps like Discord
                   </p>
                   <a
-                    href="https://github.com/tomasmach/peekache"
+                    href="https://github.com/tomasmach/fossick"
                     target="_blank"
                     rel="noreferrer"
                     className="text-xs text-[var(--color-accent)] hover:opacity-70 mt-1"
                   >
-                    github.com/tomasmach/peekache
+                    github.com/tomasmach/fossick
                   </a>
                 </div>
               </section>

@@ -1,4 +1,4 @@
-# Peekache — Design Spec
+# Fossick — Design Spec
 
 Open-source Tauri desktop app for browsing, previewing, and managing cached and exported media from apps like Discord. Gallery-first experience — the primary use case is visually browsing media, with cache management and export as secondary features.
 
@@ -152,7 +152,7 @@ Performance-critical path. Thumbnails are lazy-generated on first request, not d
 
 ## Database
 
-SQLite via `sqlx` in Tauri's app data directory. One file: `peekache.db`. Migrations in `src-tauri/migrations/`.
+SQLite via `sqlx` in Tauri's app data directory. One file: `fossick.db`. Migrations in `src-tauri/migrations/`.
 
 ```sql
 CREATE TABLE media_entries (
@@ -359,7 +359,7 @@ No routing library — single-view app with modal for preview and slide-out/pane
 ## Project Structure
 
 ```
-peekache/
+fossick/
 ├── src-tauri/
 │   ├── Cargo.toml
 │   ├── migrations/

@@ -1,4 +1,4 @@
-//! Peekache — browse and manage cached media from apps like Discord.
+//! Fossick — browse and manage cached media from apps like Discord.
 
 pub(crate) mod cache;
 mod commands;
@@ -17,7 +17,7 @@ pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
-                .add_directive("peekache=debug".parse().expect("valid directive")),
+                .add_directive("fossick=debug".parse().expect("valid directive")),
         )
         .init();
 
@@ -29,7 +29,7 @@ pub fn run() {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
 
-            let db_path = app_data.join("peekache.db");
+            let db_path = app_data.join("fossick.db");
             let thumbnail_dir = app_data.join("thumbnails");
             let settings_path = app_data.join("settings.json");
 
@@ -54,7 +54,7 @@ pub fn run() {
             app.manage(tokio::sync::Mutex::new(settings));
             app.manage(settings_path);
 
-            tracing::info!("peekache started");
+            tracing::info!("fossick started");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -73,5 +73,5 @@ pub fn run() {
             commands::update_settings,
         ])
         .run(tauri::generate_context!())
-        .expect("failed to run peekache");
+        .expect("failed to run fossick");
 }

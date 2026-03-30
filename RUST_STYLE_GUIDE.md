@@ -1,6 +1,6 @@
 # Rust Style Guide
 
-Conventions for Peekache. Follow these exactly. When in doubt, consistency with existing code wins over personal preference.
+Conventions for Fossick. Follow these exactly. When in doubt, consistency with existing code wins over personal preference.
 
 ## Project Structure
 
@@ -270,7 +270,7 @@ pub fn new(title: impl Into<String>) -> Self
 
 ## Async Patterns
 
-Peekache runs on tokio (via Tauri). Tauri commands are async by default.
+Fossick runs on tokio (via Tauri). Tauri commands are async by default.
 
 **`tokio::task::spawn_blocking` for CPU-bound or synchronous I/O:**
 ```rust
@@ -356,7 +356,7 @@ pub enum MediaType {
 
 ## Database Patterns
 
-SQLite via `sqlx` for all persistent data. One database file (`peekache.db`) in Tauri's app data directory.
+SQLite via `sqlx` for all persistent data. One database file (`fossick.db`) in Tauri's app data directory.
 
 ```rust
 pub async fn connect(path: &Path) -> Result<SqlitePool, DatabaseError> {
