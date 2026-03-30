@@ -1,5 +1,9 @@
 //! Peekache — browse and manage cached media from apps like Discord.
 
+mod error;
+
+pub use error::{Error, Result};
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
