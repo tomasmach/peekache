@@ -33,10 +33,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 image = "0.25"
 infer = "0.16"
 dirs = "6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints.clippy]
 dbg_macro = "forbid"
