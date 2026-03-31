@@ -195,8 +195,11 @@ impl CacheEngine {
         let source_path = source_path.to_owned();
         let destination = destination.to_owned();
 
-        let output = tokio::task::spawn_blocking(move || -> anyhow::Result<std::process::Output> {
-            std::process::Command::new("ffmpeg")
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            // ffmpeg may lack a WebP encoder, so extract a frame as PNG first.
+            let tmp_png = destination.with_extension("thumb.png");
+
+            let output = std::process::Command::new("ffmpeg")
                 .args([
                     "-i",
                     &source_path.to_string_lossy(),
@@ -205,20 +208,27 @@ impl CacheEngine {
                     "-vf",
                     "scale=200:-1",
                     "-y",
-                    &destination.to_string_lossy(),
+                    &tmp_png.to_string_lossy(),
                 ])
                 .output()
-                .map_err(|error| anyhow::anyhow!("failed to run ffmpeg — is it installed? Video thumbnails require ffmpeg: {error}"))
+                .map_err(|error| anyhow::anyhow!("failed to run ffmpeg — is it installed? Video thumbnails require ffmpeg: {error}"))?;
+
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(anyhow::anyhow!("ffmpeg exited with non-zero status: {stderr}"));
+            }
+
+            // Convert the PNG frame to the final thumbnail format (WebP).
+            let img = image::open(&tmp_png)
+                .map_err(|error| anyhow::anyhow!("failed to open ffmpeg frame: {error}"))?;
+            img.save(&destination)
+                .map_err(|error| anyhow::anyhow!("failed to save video thumbnail: {error}"))?;
+            let _ = std::fs::remove_file(&tmp_png);
+
+            Ok(())
         })
         .await
         .map_err(|error| anyhow::anyhow!("ffmpeg task panicked: {error}"))??;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(Error::Other(anyhow::anyhow!(
-                "ffmpeg exited with non-zero status: {stderr}"
-            )));
-        }
 
         Ok(())
     }

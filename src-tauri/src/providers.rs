@@ -324,10 +324,20 @@ const CHROMIUM_CACHE_MAGIC: u64 = 0xfcfb6d1ba7725c30;
 /// The struct is padded to 24 bytes for uint64_t alignment.
 const CHROMIUM_CACHE_HEADER_LEN: usize = 24;
 
+/// Magic prefix found in Chromium v9 `_s` cache entries after the key.
+/// These entries contain a 32-byte metadata block before the actual content.
+const CHROMIUM_V9_META_MAGIC: u64 = 0xeb97bf016553676b;
+
+/// Size of the v9 metadata block (magic(8) + zeros(8) + stream_info(16)).
+const CHROMIUM_V9_META_LEN: u64 = 32;
+
 /// Returns the byte offset where media content begins inside a Chromium Simple
 /// Cache entry, or `None` if the file is not a cache entry.
+///
+/// Handles both v5 `_0` entries (content immediately after the key) and v9 `_s`
+/// entries (32-byte metadata block between key and content).
 pub(crate) fn chromium_content_offset(path: &Path) -> Option<u64> {
-    use std::io::Read;
+    use std::io::{Read, Seek, SeekFrom};
 
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0u8; CHROMIUM_CACHE_HEADER_LEN];
@@ -343,7 +353,19 @@ pub(crate) fn chromium_content_offset(path: &Path) -> Option<u64> {
         return None;
     }
 
-    Some(CHROMIUM_CACHE_HEADER_LEN as u64 + key_length)
+    let mut offset = CHROMIUM_CACHE_HEADER_LEN as u64 + key_length;
+
+    // v9 `_s` entries have a 32-byte metadata block after the key.
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut meta_magic_buf = [0u8; 8];
+    if file.read_exact(&mut meta_magic_buf).is_ok() {
+        let meta_magic = u64::from_le_bytes(meta_magic_buf);
+        if meta_magic == CHROMIUM_V9_META_MAGIC {
+            offset += CHROMIUM_V9_META_LEN;
+        }
+    }
+
+    Some(offset)
 }
 
 /// Attempt to detect media type inside a Chromium Simple Cache entry.
@@ -448,5 +470,92 @@ mod tests {
     async fn scan_nonexistent_directory_returns_error() {
         let result = scan_directory_for_media("discord", Path::new("/nonexistent/path/xyz")).await;
         assert!(matches!(result, Err(ProviderError::CacheNotFound { .. })));
+    }
+
+    /// Build a fake Chromium v5 `_0` cache entry (header + key + raw content).
+    fn make_v5_cache_entry(key: &[u8], content: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&CHROMIUM_CACHE_MAGIC.to_le_bytes());
+        buf.extend_from_slice(&5u32.to_le_bytes()); // version 5
+        buf.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes()); // key_hash
+        buf.extend_from_slice(&0u32.to_le_bytes()); // padding
+        buf.extend_from_slice(key);
+        buf.extend_from_slice(content);
+        buf
+    }
+
+    /// Build a fake Chromium v9 `_s` cache entry (header + key + 32-byte meta + content).
+    fn make_v9_cache_entry(key: &[u8], content: &[u8]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&CHROMIUM_CACHE_MAGIC.to_le_bytes());
+        buf.extend_from_slice(&9u32.to_le_bytes()); // version 9
+        buf.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes()); // key_hash
+        buf.extend_from_slice(&0u32.to_le_bytes()); // padding
+        buf.extend_from_slice(key);
+        // 32-byte v9 metadata block
+        buf.extend_from_slice(&CHROMIUM_V9_META_MAGIC.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 24]);
+        buf.extend_from_slice(content);
+        buf
+    }
+
+    #[test]
+    fn chromium_v5_content_offset_is_header_plus_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry_0");
+        let key = b"1/0/https://cdn.discordapp.com/emojis/123.webp";
+        std::fs::write(&path, make_v5_cache_entry(key, b"CONTENT")).unwrap();
+
+        let offset = chromium_content_offset(&path).unwrap();
+        assert_eq!(offset, (CHROMIUM_CACHE_HEADER_LEN + key.len()) as u64);
+
+        let content = read_content_bytes(&path).unwrap();
+        assert!(content.starts_with(b"CONTENT"));
+    }
+
+    #[test]
+    fn chromium_v9_content_offset_skips_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry_s");
+        let key = b"1/0/https://cdn.discordapp.com/attachments/123/video.mp4";
+
+        // Minimal MP4 ftyp box
+        let mut mp4_content = vec![0u8; 4]; // box size placeholder
+        mp4_content.extend_from_slice(b"ftypisom");
+        let box_size = mp4_content.len() as u32;
+        mp4_content[..4].copy_from_slice(&box_size.to_be_bytes());
+
+        std::fs::write(&path, make_v9_cache_entry(key, &mp4_content)).unwrap();
+
+        let offset = chromium_content_offset(&path).unwrap();
+        let expected = CHROMIUM_CACHE_HEADER_LEN as u64
+            + key.len() as u64
+            + CHROMIUM_V9_META_LEN;
+        assert_eq!(offset, expected);
+
+        let content = read_content_bytes(&path).unwrap();
+        assert_eq!(&content[4..8], b"ftyp");
+    }
+
+    #[test]
+    fn chromium_v9_entry_detects_mp4() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("video_s");
+        let key = b"1/0/https://cdn.discordapp.com/attachments/123/clip.mp4";
+
+        // Minimal MP4: ftyp box with "isom" brand (recognized by infer)
+        let mut mp4 = Vec::new();
+        mp4.extend_from_slice(&20u32.to_be_bytes()); // box size
+        mp4.extend_from_slice(b"ftypisom");          // type + brand
+        mp4.extend_from_slice(&0u32.to_be_bytes());  // minor version
+        mp4.extend_from_slice(b"isom");              // compatible brand
+        mp4.extend_from_slice(&[0u8; 100]);          // padding
+
+        std::fs::write(&path, make_v9_cache_entry(key, &mp4)).unwrap();
+
+        let detected = detect_media_type(&path);
+        assert_eq!(detected, Some(MediaType::Mp4));
     }
 }
