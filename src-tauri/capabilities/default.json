@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "clipboard-manager:default",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-write-image",
+    "shell:default",
+    "shell:allow-open",
+    {
+      "identifier": "fs:scope",
+      "allow": [{"path": "$APPDATA"}, {"path": "$APPDATA/**/*"}]
+    }
+  ]
+}

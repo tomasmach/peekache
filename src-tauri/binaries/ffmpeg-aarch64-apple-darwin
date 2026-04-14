@@ -1,0 +1,4 @@
+#!/bin/sh
+# Development placeholder: delegates to the system ffmpeg installation.
+# In production builds, replace this with the bundled ffmpeg binary.
+exec ffmpeg "$@"
